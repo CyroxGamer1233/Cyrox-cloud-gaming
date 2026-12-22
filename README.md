@@ -1,59 +1,121 @@
 # Cyrox Cloud Gaming
 
-A responsive browser dashboard and cloud-gaming control-plane prototype.
+Cyrox Cloud Gaming is a browser dashboard and a small control plane for assigning a compatible remote desktop/game host to a player session.
 
-## Current capabilities
+## Included
 
-- Responsive game discovery UI with search and genre filters.
-- Express API for health checks, game catalog, and demo session creation.
-- WebSocket room relay at `/signal` for exchanging WebRTC signalling messages.
-- Fullscreen player placeholder.
-- Automated API smoke tests and GitHub Actions CI.
+- Responsive game-library dashboard with search and genre filters.
+- Express control-plane API and health checks.
+- Authenticated GPU-host registration, heartbeat, and offline status.
+- Session assignment with one active player per Selkies host.
+- Browser link to the host's secured Selkies desktop.
+- Host-agent process, Docker deployment files, automated API tests, and GitHub Actions CI.
 
-## Run locally or in GitHub Codespaces
+## Run the control plane
 
 Requirements: Node.js 20 or newer.
 
 ```bash
 npm install
+cp .env.example .env
+```
+
+Generate a private host token:
+
+```bash
+openssl rand -hex 32
+```
+
+Put the generated value in HOST_REGISTRATION_TOKEN inside .env, then start:
+
+```bash
 npm run dev
 ```
 
-Open **Ports → 3000** in Codespaces, or visit `http://localhost:3000` locally.
+Open http://localhost:3000. In GitHub Codespaces, open forwarded port 3000.
 
-Run the automated tests:
+Run automated tests:
 
 ```bash
 npm test
 ```
 
-For production mode:
+## Run a browser streaming host
+
+The streaming host is a separate Linux machine. It needs a compatible GPU for hardware-accelerated gameplay, a public DNS name, and ports 80/443 reachable from the internet. Selkies provides the browser desktop/streaming layer; Cyrox uses its secured desktop URL as the assigned session destination.
+
+1. Point a DNS record such as play.example.com to the GPU host's IP address.
+2. On the GPU host, copy deploy/selkies/.env.example to .env and set the domain and a strong unique Selkies password.
+3. Install Docker and Docker Compose on the GPU host.
+4. Run:
 
 ```bash
-npm start
+cd deploy/selkies
+mkdir -p games
+docker compose up -d
 ```
 
-## API
+The included Caddy proxy obtains HTTPS certificates for the configured public domain and forwards traffic to Selkies. Do not expose Selkies' internal port 8080 directly to the public internet.
 
-- `GET /api/health` — service status and whether a streaming host is connected.
-- `GET /api/games` — available game catalog.
-- `POST /api/session` — create a waiting demo session. JSON body: `{"gameId":"minecraft"}`.
+The Selkies desktop image provides the remote desktop environment, not paid PC game licences. Install only games you are authorised to use on the host/desktop. This setup does not automatically install or launch proprietary games.
 
-The session endpoint does **not** launch a game. Sessions are currently held in server memory and are lost when the process restarts.
+Selkies defaults to browser WebSocket transport. Its WebRTC transport is optional and needs appropriate firewall/STUN/TURN networking for the chosen deployment. See the official [Getting Started](https://docs.selkies.io/latest/start/) and [WebRTC firewall guide](https://docs.selkies.io/latest/firewall/) before changing transport settings.
 
-## What is still required for real cloud gameplay
+## Connect the host to the control plane
 
-This repository does not include a game-running GPU machine or a video encoder. Codespaces is suitable for developing and hosting this dashboard, not for providing a dedicated gaming GPU.
+On the control-plane server, set HOST_REGISTRATION_TOKEN to a long random secret and restart the app.
 
-To stream real gameplay, deploy a separate authorised host machine with:
-1. A supported GPU and the games installed with valid licences.
-2. A game capture/encoder and a low-latency streaming service.
-3. A secure host-to-control-plane connection and session allocation.
-4. WebRTC media transport with correctly configured STUN/TURN where needed.
-5. Authentication, host isolation, session cleanup, and rate limiting.
+On the GPU host, run the host agent from a checkout of this repository (or copy host-agent/agent.js and use Node.js). Set these environment variables:
 
-The current WebSocket endpoint is only a basic signalling relay; it is not a complete or production-secure streaming stack. The displayed 1080p figure is a target, not a guarantee.
+```bash
+export CONTROL_PLANE_URL=https://your-control-plane.example.com
+export HOST_REGISTRATION_TOKEN='same-secret-as-control-plane'
+export HOST_ID=cyrox-gpu-01
+export HOST_NAME='Cyrox GPU Host'
+export HOST_STREAM_URL=https://play.example.com
+export HOST_GAMES=minecraft,supertuxkart,openttd,0ad
+npm run host:agent
+```
 
-## Deployment note
+Keep the agent running as a service. It registers the stream endpoint and sends a heartbeat every 15 seconds. Hosts are considered offline after 45 seconds without a heartbeat. On clean shutdown the agent marks the host offline.
 
-Deploy the web service on a Node.js host that supports long-lived WebSocket connections. Configure the service to run `npm start` and expose its assigned `PORT`. A separate GPU host is still required for actual gameplay.
+The host agent does not install games, control a game launcher, or create isolated desktops. It advertises the secured Selkies desktop endpoint. A player opens that desktop and starts a game already installed and licensed on the host.
+
+## Control-plane API
+
+- GET /api/health — application status and online host count.
+- GET /api/games — game catalog.
+- GET /api/hosts — public host availability (no registration secret or stream URL).
+- POST /api/hosts/register — authenticated host registration.
+- POST /api/hosts/:hostId/heartbeat — authenticated heartbeat.
+- POST /api/hosts/:hostId/offline — authenticated offline status.
+- POST /api/session — assign a game to an available compatible host.
+- POST /api/session/:sessionId/close — close a session.
+
+Host endpoints require Authorization: Bearer <HOST_REGISTRATION_TOKEN>. Public stream URLs must use HTTPS; HTTP is accepted only for localhost development.
+
+## Deploy the control plane with Docker
+
+```bash
+docker build -t cyrox-cloud-gaming .
+docker run --restart unless-stopped -p 3000:3000 \
+  -e HOST_REGISTRATION_TOKEN='your-long-random-secret' \
+  cyrox-cloud-gaming
+```
+
+Set PORT if your hosting platform assigns a different port.
+
+## Current limits
+
+- One Selkies desktop host supports one active Cyrox session at a time. Run separate isolated host instances to serve separate players.
+- Sessions and host registrations are stored in process memory; a control-plane restart clears them. Use a persistent database before public multi-user production.
+- The app assigns a desktop endpoint; it does not automatically launch the selected game.
+- Frame rate, resolution, latency, and controller support depend on the GPU, encoder, network, client device, and Selkies configuration. The UI does not promise 1080p.
+- Do not treat this starter as a public multi-user service until user authentication, persistent storage, per-user isolated desktops, abuse controls, and operational monitoring are added.
+
+## Scripts
+
+- npm run dev — development server.
+- npm start — production server.
+- npm test — API integration tests.
+- npm run host:agent — run the host heartbeat agent.
