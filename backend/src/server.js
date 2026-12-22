@@ -14,7 +14,7 @@ const HOST_TTL_MS = Number(process.env.HOST_TTL_MS || 45_000);
 const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS || 2 * 60 * 60 * 1000);
 
 const games = [
-  { id: "minecraft", name: "Minecraft", genre: "Sandbox", platform: "Java / Bedrock", art: "⛏️", color: "green" },
+  { id: "minecraft", name: "Minecraft", genre: "Sandbox", platform: "Java Edition", art: "⛏️", color: "green" },
   { id: "supertuxkart", name: "SuperTuxKart", genre: "Racing", platform: "PC", art: "🏎️", color: "orange" },
   { id: "openttd", name: "OpenTTD", genre: "Strategy", platform: "PC", art: "🚆", color: "blue" },
   { id: "0ad", name: "0 A.D.", genre: "Strategy", platform: "PC", art: "🏛️", color: "purple" }
