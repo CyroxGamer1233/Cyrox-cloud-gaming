@@ -1,0 +1,42 @@
+services:
+  selkies:
+    image: ghcr.io/selkies-project/selkies/desktop:latest
+    container_name: cyrox-selkies
+    restart: unless-stopped
+    shm_size: "2gb"
+    environment:
+      SELKIES_ENABLE_HTTPS: "false"
+      SELKIES_BASIC_AUTH_USER: ${SELKIES_BASIC_AUTH_USER:-cyrox}
+      SELKIES_BASIC_AUTH_PASSWORD: ${SELKIES_BASIC_AUTH_PASSWORD:?Set SELKIES_BASIC_AUTH_PASSWORD in .env}
+    expose:
+      - "8080"
+    volumes:
+      - ./games:/home/ubuntu/Games
+    networks:
+      - cyrox-stream
+
+  caddy:
+    image: caddy:2
+    container_name: cyrox-stream-proxy
+    restart: unless-stopped
+    environment:
+      SELKIES_DOMAIN: ${SELKIES_DOMAIN:?Set SELKIES_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - selkies
+    networks:
+      - cyrox-stream
+
+networks:
+  cyrox-stream:
+
+volumes:
+  caddy_data:
+  caddy_config:
