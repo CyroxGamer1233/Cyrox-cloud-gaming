@@ -1,0 +1,7 @@
+{
+    admin off
+}
+
+{$SELKIES_DOMAIN} {
+    reverse_proxy selkies:8080
+}
