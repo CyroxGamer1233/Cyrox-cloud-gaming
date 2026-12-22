@@ -114,7 +114,7 @@ app.post("/api/local-gaming/launch", async (req, res) => {
   if (!game) return res.status(400).json({ error: "That game is not in the local install list." });
   if (!(await localContainerReady())) return res.status(503).json({ error: "Linux gaming desktop is offline. Start the Codespaces gaming desktop first." });
   try {
-    await execFileAsync("docker", ["exec", "-d", LOCAL_CONTAINER, "bash", "-lc", game.command], { timeout: 8000 });
+    await execFileAsync("docker", ["exec", "-d", "--user", "ubuntu", "-e", "DISPLAY=:0", LOCAL_CONTAINER, "bash", "-lc", game.command], { timeout: 8000 });
     res.json({ ok: true, game: game.name, streamUrl: localStreamUrl(), message: game.name + " launch command sent to the Linux desktop." });
   } catch {
     res.status(500).json({ error: "Could not launch the game inside the Linux desktop." });
