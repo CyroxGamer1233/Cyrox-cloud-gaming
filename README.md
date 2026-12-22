@@ -65,6 +65,9 @@ docker compose -f docker-compose.yml -f docker-compose.intel-amd.yml up -d
 
 The included Caddy proxy obtains HTTPS certificates for the configured public domain and forwards traffic to Selkies. Do not expose Selkies' internal port 8080 directly to the public internet. For a software-rendered test host only, the base compose file can run without a GPU overlay.
 
+
+Minecraft in this catalog means Java Edition on a compatible Linux host. Bedrock Edition is not configured by this Linux desktop template.
+
 The Selkies desktop image provides a remote desktop environment, not paid PC game licences. Install only games you are authorised to use on the host/desktop. This setup does not automatically install or launch proprietary games.
 
 Selkies defaults to browser WebSocket transport. Its WebRTC transport is optional and needs appropriate firewall/STUN/TURN networking for the chosen deployment. See the official [Getting Started](https://docs.selkies.io/latest/start/) and [WebRTC firewall guide](https://docs.selkies.io/latest/firewall/) before changing transport settings.
