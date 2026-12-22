@@ -178,3 +178,4 @@ $("#mobile-menu").querySelectorAll("a").forEach(link => {
   link.addEventListener("click", () => $("#mobile-menu").classList.remove("open"));
 });
 init();
+setInterval(() => refreshStatus().catch(() => {}), 15000);
