@@ -1,0 +1,18 @@
+[Unit]
+Description=Cyrox Cloud Gaming host heartbeat agent
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cyrox
+WorkingDirectory=/opt/cyrox-cloud-gaming
+EnvironmentFile=/etc/cyrox-cloud-gaming/host-agent.env
+ExecStart=/usr/bin/node /opt/cyrox-cloud-gaming/host-agent/agent.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
