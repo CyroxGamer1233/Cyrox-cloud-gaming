@@ -1,20 +1,192 @@
 import express from "express";
-import cors from "cors";
-import {WebSocketServer} from "ws";
-import {createServer} from "node:http";
-import {randomUUID} from "node:crypto";
+import { createServer } from "node:http";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
-import {fileURLToPath} from "node:url";
-const here=path.dirname(fileURLToPath(import.meta.url));
-const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true});
-const root=path.resolve(here,"../../"),PORT=Number(process.env.PORT||3000);
-app.use(cors());app.use(express.json({limit:"32kb"}));app.use(express.static(path.join(root,"frontend")));
-const games=[{id:"minecraft",name:"Minecraft",genre:"Sandbox",platform:"Java / Bedrock",art:"⛏️",color:"green"},{id:"supertuxkart",name:"SuperTuxKart",genre:"Racing",platform:"PC",art:"🏎️",color:"orange"},{id:"openttd",name:"OpenTTD",genre:"Strategy",platform:"PC",art:"🚆",color:"blue"},{id:"0ad",name:"0 A.D.",genre:"Strategy",platform:"PC",art:"🏛️",color:"purple"}];
-const sessions=new Map(),rooms=new Map();
-app.get("/api/health",(_q,res)=>res.json({ok:true,service:"Cyrox Cloud Gaming",mode:"prototype",streamingHostConnected:false}));
-app.get("/api/games",(_q,res)=>res.json({games}));
-app.post("/api/session",(req,res)=>{const game=games.find(g=>g.id===String(req.body?.gameId||""));if(!game)return res.status(404).json({error:"Game not found"});const session={id:randomUUID(),gameId:game.id,gameName:game.name,status:"waiting-for-host",createdAt:new Date().toISOString()};sessions.set(session.id,session);res.status(201).json({session,message:"Demo session only. A separately hosted game-streaming host is required."});});
-function send(ws,data){if(ws.readyState===ws.OPEN)ws.send(JSON.stringify(data));}
-wss.on("connection",ws=>{ws.roomId=null;ws.on("message",raw=>{let msg;try{msg=JSON.parse(raw.toString())}catch{return send(ws,{type:"error",message:"Invalid JSON"})}if(msg.type==="join"&&typeof msg.roomId==="string"&&msg.roomId.length>0&&msg.roomId.length<=80){ws.roomId=msg.roomId;if(!rooms.has(ws.roomId))rooms.set(ws.roomId,new Set());const room=rooms.get(ws.roomId);room.add(ws);send(ws,{type:"joined",roomId:ws.roomId,peers:room.size-1});for(const peer of room)if(peer!==ws)send(peer,{type:"peer-joined"});return;}if(!ws.roomId)return send(ws,{type:"error",message:"Join a room first"});for(const peer of rooms.get(ws.roomId)||[])if(peer!==ws)send(peer,{type:"signal",payload:msg});});ws.on("close",()=>{if(!ws.roomId)return;const room=rooms.get(ws.roomId);if(!room)return;room.delete(ws);for(const peer of room)send(peer,{type:"peer-left"});if(!room.size)rooms.delete(ws.roomId);});});
-server.on("upgrade",(req,socket,head)=>{if(req.url!=="/signal")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
-server.listen(PORT,"0.0.0.0",()=>console.log("Cyrox Cloud Gaming listening on "+PORT));
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "../../");
+const app = express();
+const server = createServer(app);
+const PORT = Number(process.env.PORT || 3000);
+const HOST_REGISTRATION_TOKEN = process.env.HOST_REGISTRATION_TOKEN || "";
+const HOST_TTL_MS = Number(process.env.HOST_TTL_MS || 45_000);
+const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS || 2 * 60 * 60 * 1000);
+
+const games = [
+  { id: "minecraft", name: "Minecraft", genre: "Sandbox", platform: "Java / Bedrock", art: "⛏️", color: "green" },
+  { id: "supertuxkart", name: "SuperTuxKart", genre: "Racing", platform: "PC", art: "🏎️", color: "orange" },
+  { id: "openttd", name: "OpenTTD", genre: "Strategy", platform: "PC", art: "🚆", color: "blue" },
+  { id: "0ad", name: "0 A.D.", genre: "Strategy", platform: "PC", art: "🏛️", color: "purple" }
+];
+const gameIds = new Set(games.map(game => game.id));
+const hosts = new Map();
+const sessions = new Map();
+
+app.disable("x-powered-by");
+app.use(express.json({ limit: "16kb" }));
+app.use(express.static(path.join(root, "frontend")));
+
+function cleanupExpiredSessions() {
+  const now = Date.now();
+  for (const [id, session] of sessions) {
+    if (session.status === "closed" || Date.parse(session.expiresAt) <= now) sessions.delete(id);
+  }
+}
+function isHostOnline(host) {
+  return host.status === "online" && Date.now() - host.lastHeartbeat < HOST_TTL_MS;
+}
+function activeSessionsFor(hostId) {
+  cleanupExpiredSessions();
+  return [...sessions.values()].filter(session => session.hostId === hostId && session.status === "assigned").length;
+}
+function safeEqual(left, right) {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function requireHostToken(req, res, next) {
+  if (!HOST_REGISTRATION_TOKEN) {
+    return res.status(503).json({ error: "Host registration is disabled. Configure HOST_REGISTRATION_TOKEN on the control plane." });
+  }
+  const header = req.get("authorization") || "";
+  const supplied = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!supplied || !safeEqual(supplied, HOST_REGISTRATION_TOKEN)) {
+    return res.status(401).json({ error: "Invalid host registration token." });
+  }
+  next();
+}
+function validHostId(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9._-]{3,80}$/.test(value);
+}
+function normalizeStreamUrl(value) {
+  if (typeof value !== "string" || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    const localHttp = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+    if (url.protocol !== "https:" && !localHttp) return null;
+    if (url.username || url.password || url.hash) return null;
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+}
+function publicHost(host) {
+  return {
+    id: host.id,
+    name: host.name,
+    online: isHostOnline(host),
+    maxSessions: host.maxSessions,
+    activeSessions: activeSessionsFor(host.id),
+    games: host.games
+  };
+}
+
+app.get("/api/health", (_req, res) => {
+  const onlineHosts = [...hosts.values()].filter(isHostOnline).length;
+  res.json({
+    ok: true,
+    service: "Cyrox Cloud Gaming",
+    mode: "host-connected",
+    streamingHostConnected: onlineHosts > 0,
+    onlineHosts,
+    catalogSize: games.length
+  });
+});
+app.get("/api/games", (_req, res) => res.json({ games }));
+app.get("/api/hosts", (_req, res) => {
+  const list = [...hosts.values()].map(publicHost);
+  res.json({ online: list.filter(host => host.online).length, hosts: list });
+});
+
+app.post("/api/hosts/register", requireHostToken, (req, res) => {
+  const { hostId, name, streamUrl } = req.body || {};
+  const normalizedUrl = normalizeStreamUrl(streamUrl);
+  if (!validHostId(hostId)) return res.status(400).json({ error: "hostId must be 3-80 characters: letters, numbers, dot, underscore, or hyphen." });
+  if (typeof name !== "string" || !name.trim() || name.trim().length > 80) return res.status(400).json({ error: "A host name of 1-80 characters is required." });
+  if (!normalizedUrl) return res.status(400).json({ error: "streamUrl must be HTTPS. HTTP is allowed only for localhost development." });
+
+  const rawGames = Array.isArray(req.body.games) ? req.body.games : [...gameIds];
+  const supportedGames = [...new Set(rawGames.filter(id => typeof id === "string" && gameIds.has(id)))];
+  if (!supportedGames.length) return res.status(400).json({ error: "The host must support at least one game from the catalog." });
+
+  const host = {
+    id: hostId,
+    name: name.trim(),
+    streamUrl: normalizedUrl,
+    games: supportedGames,
+    maxSessions: 1,
+    status: "online",
+    registeredAt: hosts.get(hostId)?.registeredAt || new Date().toISOString(),
+    lastHeartbeat: Date.now()
+  };
+  hosts.set(hostId, host);
+  res.status(201).json({ host: publicHost(host), message: "Host registered." });
+});
+
+app.post("/api/hosts/:hostId/heartbeat", requireHostToken, (req, res) => {
+  const host = hosts.get(req.params.hostId);
+  if (!host) return res.status(404).json({ error: "Host is not registered. Call /api/hosts/register first." });
+  host.lastHeartbeat = Date.now();
+  host.status = "online";
+  res.json({ ok: true, host: publicHost(host) });
+});
+app.post("/api/hosts/:hostId/offline", requireHostToken, (req, res) => {
+  const host = hosts.get(req.params.hostId);
+  if (!host) return res.status(404).json({ error: "Host not found." });
+  host.status = "offline";
+  res.json({ ok: true });
+});
+
+app.post("/api/session", (req, res) => {
+  cleanupExpiredSessions();
+  const game = games.find(item => item.id === String(req.body?.gameId || ""));
+  if (!game) return res.status(404).json({ error: "Game not found." });
+  const availableHost = [...hosts.values()].find(host =>
+    isHostOnline(host) && host.games.includes(game.id) &&
+    activeSessionsFor(host.id) < host.maxSessions
+  );
+  if (!availableHost) {
+    return res.status(503).json({
+      error: "No compatible cloud gaming host is online right now.",
+      code: "NO_HOST_AVAILABLE",
+      hint: "Start the Selkies game host and its Cyrox host agent, then try again."
+    });
+  }
+  const createdAt = new Date();
+  const session = {
+    id: randomUUID(),
+    gameId: game.id,
+    gameName: game.name,
+    hostId: availableHost.id,
+    hostName: availableHost.name,
+    streamUrl: availableHost.streamUrl,
+    status: "assigned",
+    createdAt: createdAt.toISOString(),
+    expiresAt: new Date(createdAt.getTime() + SESSION_TTL_MS).toISOString()
+  };
+  sessions.set(session.id, session);
+  res.status(201).json({
+    session,
+    message: "Session assigned. Open the secure cloud desktop and start the installed game there."
+  });
+});
+
+app.post("/api/session/:sessionId/close", (req, res) => {
+  const session = sessions.get(req.params.sessionId);
+  if (!session) return res.status(404).json({ error: "Session not found or expired." });
+  session.status = "closed";
+  res.json({ ok: true });
+});
+
+app.use("/api", (_req, res) => res.status(404).json({ error: "API route not found." }));
+
+server.listen(PORT, "0.0.0.0", () => {
+  console.log("Cyrox Cloud Gaming listening on port " + PORT);
+});
+function shutdown() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 5000).unref();
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
