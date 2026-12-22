@@ -1,0 +1,22 @@
+services:
+  gaming-desktop:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cyrox-codespaces-gaming:latest
+    container_name: cyrox-codespace-gaming
+    restart: unless-stopped
+    shm_size: "2gb"
+    environment:
+      SELKIES_ENABLE_HTTPS: "false"
+      SELKIES_BASIC_AUTH_USER: ${SELKIES_BASIC_AUTH_USER:-cyrox}
+      SELKIES_BASIC_AUTH_PASSWORD: ${SELKIES_BASIC_AUTH_PASSWORD:?Set SELKIES_BASIC_AUTH_PASSWORD in repository .env}
+    ports:
+      - "8080:8080"
+      - "8000-8010:8000-8010/udp"
+    volumes:
+      - cyrox_games:/home/ubuntu/Games
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  cyrox_games:
