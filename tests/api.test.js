@@ -11,49 +11,100 @@ async function freePort() {
   return port;
 }
 
-test("HTTP API smoke tests", async t => {
+test("control plane API and host lifecycle", async t => {
   const port = await freePort();
+  const token = "test-host-token-0123456789";
   const child = spawn(process.execPath, ["backend/src/server.js"], {
-    env: { ...process.env, PORT: String(port) },
+    env: { ...process.env, PORT: String(port), HOST_REGISTRATION_TOKEN: token },
     stdio: "ignore"
   });
-  const base = `http://127.0.0.1:${port}`;
+  const base = "http://127.0.0.1:" + port;
   t.after(() => child.kill("SIGTERM"));
 
   let ready = false;
-  for (let i = 0; i < 50; i++) {
-    if (child.exitCode !== null) throw new Error("Server exited before becoming ready");
+  for (let i = 0; i < 60; i++) {
+    if (child.exitCode !== null) throw new Error("Server exited before becoming ready.");
     try {
-      const response = await fetch(`${base}/api/health`);
+      const response = await fetch(base + "/api/health");
       if (response.ok) { ready = true; break; }
     } catch {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.equal(ready, true, "server should start and answer health checks");
 
-  const health = await fetch(`${base}/api/health`).then(r => r.json());
+  const health = await fetch(base + "/api/health").then(r => r.json());
   assert.equal(health.ok, true);
   assert.equal(health.streamingHostConnected, false);
 
-  const catalogResponse = await fetch(`${base}/api/games`);
+  const catalogResponse = await fetch(base + "/api/games");
   assert.equal(catalogResponse.status, 200);
   const catalog = await catalogResponse.json();
-  assert.ok(Array.isArray(catalog.games));
+  assert.equal(catalog.games.length, 4);
   assert.ok(catalog.games.some(game => game.id === "minecraft"));
 
-  const invalid = await fetch(`${base}/api/session`, {
+  const unavailable = await fetch(base + "/api/session", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ gameId: "not-a-real-game" })
+    body: JSON.stringify({ gameId: "minecraft" })
   });
-  assert.equal(invalid.status, 404);
+  assert.equal(unavailable.status, 503);
 
-  const created = await fetch(`${base}/api/session`, {
+  const unauthorized = await fetch(base + "/api/hosts/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ hostId: "test-host", name: "Test Host", streamUrl: "https://play.example.com" })
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const badUrl = await fetch(base + "/api/hosts/register", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ hostId: "test-host", name: "Test Host", streamUrl: "http://example.com" })
+  });
+  assert.equal(badUrl.status, 400);
+
+  const registered = await fetch(base + "/api/hosts/register", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({
+      hostId: "test-host", name: "Test GPU", streamUrl: "https://play.example.com",
+      games: ["minecraft"], maxSessions: 3
+    })
+  });
+  assert.equal(registered.status, 201);
+
+  const hosts = await fetch(base + "/api/hosts").then(r => r.json());
+  assert.equal(hosts.online, 1);
+  assert.equal(hosts.hosts[0].maxSessions, 1);
+
+  const created = await fetch(base + "/api/session", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ gameId: "minecraft" })
   });
   assert.equal(created.status, 201);
   const payload = await created.json();
   assert.equal(payload.session.gameId, "minecraft");
-  assert.equal(payload.session.status, "waiting-for-host");
-  assert.ok(payload.session.id);
+  assert.equal(payload.session.hostId, "test-host");
+  assert.equal(payload.session.streamUrl, "https://play.example.com");
+  assert.equal(payload.session.status, "assigned");
+
+  const full = await fetch(base + "/api/session", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ gameId: "minecraft" })
+  });
+  assert.equal(full.status, 503);
+
+  const closed = await fetch(base + "/api/session/" + payload.session.id + "/close", { method: "POST" });
+  assert.equal(closed.status, 200);
+
+  const availableAgain = await fetch(base + "/api/session", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ gameId: "minecraft" })
+  });
+  assert.equal(availableAgain.status, 201);
+
+  const offline = await fetch(base + "/api/hosts/test-host/offline", {
+    method: "POST", headers: { authorization: "Bearer " + token }
+  });
+  assert.equal(offline.status, 200);
+  const healthAfter = await fetch(base + "/api/health").then(r => r.json());
+  assert.equal(healthAfter.streamingHostConnected, false);
 });
