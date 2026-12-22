@@ -1,0 +1,6 @@
+services:
+  selkies:
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:?Set RENDER_GID to the host render-node group ID}"
