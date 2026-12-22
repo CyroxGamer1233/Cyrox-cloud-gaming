@@ -1,0 +1,20 @@
+import express from "express";
+import cors from "cors";
+import {WebSocketServer} from "ws";
+import {createServer} from "node:http";
+import {randomUUID} from "node:crypto";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+const here=path.dirname(fileURLToPath(import.meta.url));
+const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true});
+const root=path.resolve(here,"../../"),PORT=Number(process.env.PORT||3000);
+app.use(cors());app.use(express.json({limit:"32kb"}));app.use(express.static(path.join(root,"frontend")));
+const games=[{id:"minecraft",name:"Minecraft",genre:"Sandbox",platform:"Java / Bedrock",art:"⛏️",color:"green"},{id:"supertuxkart",name:"SuperTuxKart",genre:"Racing",platform:"PC",art:"🏎️",color:"orange"},{id:"openttd",name:"OpenTTD",genre:"Strategy",platform:"PC",art:"🚆",color:"blue"},{id:"0ad",name:"0 A.D.",genre:"Strategy",platform:"PC",art:"🏛️",color:"purple"}];
+const sessions=new Map(),rooms=new Map();
+app.get("/api/health",(_q,res)=>res.json({ok:true,service:"Cyrox Cloud Gaming",mode:"prototype",streamingHostConnected:false}));
+app.get("/api/games",(_q,res)=>res.json({games}));
+app.post("/api/session",(req,res)=>{const game=games.find(g=>g.id===String(req.body?.gameId||""));if(!game)return res.status(404).json({error:"Game not found"});const session={id:randomUUID(),gameId:game.id,gameName:game.name,status:"waiting-for-host",createdAt:new Date().toISOString()};sessions.set(session.id,session);res.status(201).json({session,message:"Demo session only. A separately hosted game-streaming host is required."});});
+function send(ws,data){if(ws.readyState===ws.OPEN)ws.send(JSON.stringify(data));}
+wss.on("connection",ws=>{ws.roomId=null;ws.on("message",raw=>{let msg;try{msg=JSON.parse(raw.toString())}catch{return send(ws,{type:"error",message:"Invalid JSON"})}if(msg.type==="join"&&typeof msg.roomId==="string"&&msg.roomId.length>0&&msg.roomId.length<=80){ws.roomId=msg.roomId;if(!rooms.has(ws.roomId))rooms.set(ws.roomId,new Set());const room=rooms.get(ws.roomId);room.add(ws);send(ws,{type:"joined",roomId:ws.roomId,peers:room.size-1});for(const peer of room)if(peer!==ws)send(peer,{type:"peer-joined"});return;}if(!ws.roomId)return send(ws,{type:"error",message:"Join a room first"});for(const peer of rooms.get(ws.roomId)||[])if(peer!==ws)send(peer,{type:"signal",payload:msg});});ws.on("close",()=>{if(!ws.roomId)return;const room=rooms.get(ws.roomId);if(!room)return;room.delete(ws);for(const peer of room)send(peer,{type:"peer-left"});if(!room.size)rooms.delete(ws.roomId);});});
+server.on("upgrade",(req,socket,head)=>{if(req.url!=="/signal")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
+server.listen(PORT,"0.0.0.0",()=>console.log("Cyrox Cloud Gaming listening on "+PORT));
