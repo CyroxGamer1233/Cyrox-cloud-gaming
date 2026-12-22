@@ -1,14 +1,13 @@
 {
   "name": "Cyrox Cloud Gaming",
   "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
-  "forwardPorts": [
-    3000
-  ],
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+  },
+  "forwardPorts": [3000, 8080, 8000, 8001, 8002, 8003, 8004, 8005, 8006, 8007, 8008, 8009, 8010],
   "portsAttributes": {
-    "3000": {
-      "label": "Cyrox Cloud Gaming",
-      "onAutoForward": "openBrowser"
-    }
+    "3000": { "label": "Cyrox Cloud Gaming", "onAutoForward": "openBrowser" },
+    "8080": { "label": "Cyrox Linux Game Stream", "visibility": "private" }
   },
   "postCreateCommand": "npm install",
   "postStartCommand": "bash .devcontainer/start-server.sh"
