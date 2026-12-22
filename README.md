@@ -132,3 +132,30 @@ Set PORT if your hosting platform assigns a different port.
 - npm start — production server.
 - npm test — API integration tests.
 - npm run host:agent — run the host heartbeat agent.
+
+## Run games inside GitHub Codespaces
+
+The Codespaces mode runs a Selkies Linux desktop in Docker and installs these free games in that desktop image: SuperTuxKart, OpenTTD, and 0 A.D. Minecraft is listed as a manual setup because it requires the user's own legitimate account/launcher; this project does not bundle Minecraft.
+
+1. Rebuild the Codespace after the Docker feature is added (Codespaces: **Full Rebuild**).
+2. Create a root `.env` file and set a strong desktop password:
+   ```bash
+   cp .env.example .env
+   echo "SELKIES_BASIC_AUTH_USER=cyrox" >> .env
+   echo "SELKIES_BASIC_AUTH_PASSWORD=$(openssl rand -hex 24)" >> .env
+   ```
+3. Build and start the Linux gaming desktop:
+   ```bash
+   docker compose -f deploy/codespaces/docker-compose.yml build
+   docker compose -f deploy/codespaces/docker-compose.yml up -d
+   docker compose -f deploy/codespaces/docker-compose.yml ps
+   ```
+4. Keep the Node control plane running with `npm run dev`. Open forwarded port **8080** privately to access Selkies; port **3000** is the Cyrox dashboard.
+5. Select a locally installed game in the dashboard. The backend launches only fixed, allowlisted game commands inside the named gaming container.
+
+Useful commands:
+- Logs: `docker compose -f deploy/codespaces/docker-compose.yml logs -f`
+- Stop desktop: `docker compose -f deploy/codespaces/docker-compose.yml down`
+- Rebuild after changing installed games: `docker compose -f deploy/codespaces/docker-compose.yml build --no-cache && docker compose -f deploy/codespaces/docker-compose.yml up -d`
+
+**Codespaces limitations:** GitHub Codespaces is a development environment, not a dedicated GPU cloud-gaming server. This setup uses whatever CPU/software rendering the Codespace exposes; performance, audio, gamepad input, and WebRTC connectivity depend on Codespaces networking and browser support. UDP/WebRTC forwarding may be restricted, and 1080p/60 FPS or commercial-game compatibility is not guaranteed. The Codespace may stop when idle and its storage/compute quotas apply. Do not expose the stream port publicly; keep it private and use a strong password. For serious low-latency gaming, a GPU host is required.
